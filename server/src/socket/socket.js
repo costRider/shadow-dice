@@ -4,18 +4,20 @@ import handleChat from './handlers/chat.js';
 import { roomEvents } from "../events.js";
 import { getAllRooms, getRoomById, getRoomUserInfo } from "../services/roomModel.js";
 import handleGameLobby from './handlers/gamelobby.js';
+import handleGame from './handlers/game.js';
 
 
 // 연결된 소켓을 저장할 맵 (선택적, 필요시 사용)
 export const socketToUserMap = new Map(); // 사용자 ID와 소켓 ID 매핑
 
-export function setupSocket(server) {
+export function setupSocket(server, sessionMiddleware) {
     const io = new Server(server, {
         cors: {
             origin: "http://localhost:5173",
             credentials: true,
         }
     });
+    io.engine.use(sessionMiddleware);
     console.log('🔌 Socket.IO server started');
 
     io.on('connection', socket => {
@@ -23,6 +25,7 @@ export function setupSocket(server) {
         handleLobby(io, socket);
         handleChat(io, socket);
         handleGameLobby(io, socket);
+        handleGame(io, socket);
     });
 
     // 방 목록이 변경될 때마다 로비 방들한테 전체 목록을 보낸다

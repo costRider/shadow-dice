@@ -7,9 +7,10 @@ function handleLobby(io, socket) {
     socket.on('enter-lobby', async (data) => {
         console.log('서버에서 enter-lobby 수신:', data);
         const { success, user } = data;
+        if(!user?.id || user.id!==socket.request.session?.user?.id){socket.emit("error",{message:"인증 필요"});return;}
         console.log('🔌 enter-lobby user ID:', user.id);
         // 기존 연결된 소켓이 있으면
-        if (socketToUserMap.has(user.id)) {
+        if (socketToUserMap.has(user.id) && socketToUserMap.get(user.id)!==socket.id) {
             const existingSocketId = socketToUserMap.get(user.id);
             console.log(`🔌 User ${user.nickname} (${user.id}) already connected with socket ID: ${existingSocketId}`);
             // 신규 접속 거부 

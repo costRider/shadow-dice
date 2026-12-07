@@ -11,7 +11,6 @@ const GamePage = () => {
     const location = useLocation();
     const navigate = useNavigate();
     const initialRoom = location.state?.room;
-    const [room, setRoom] = useState(initialRoom);
     const [showTurnBanner, setShowTurnBanner] = useState(true);
 
     const {
@@ -37,55 +36,35 @@ const GamePage = () => {
         mapAttribute,
         handleChooseDirection,
         gameEnded,
-        gameRoom,
+        turnNumber, battle, effect, pending, result, error, ready, busy, handleBattleAction, leaveGame,
     } = useGameEngine(initialRoom);
 
     useEffect(() => {
-        if (!gameRoom) return;
-        setRoom(gameRoom);
-        setRoomplayers(gameRoom.players || []);
-    }, [gameRoom]);
-
-    useEffect(() => {
-        console.log("🚀 게임 시작 시 전달된 room 정보:", initialRoom);
-    }, []);
-
-    useEffect(() => {
-        console.log("🧑‍🤝‍🧑 플레이어 목록 및 캐릭터:", players.map(p => ({
-            id: p.id, nickname: p.nickname, characterIds: p.characterIds, team: p.team
-        })));
-    }, [players]);
-
-    useEffect(() => {
         setShowTurnBanner(true);
-    }, [currentTurnPlayerId]);
+    }, [turnNumber, currentTurnPlayerId]);
 
-    if (!initialRoom) {
-        navigate("/lobby");
-        return null;
-    }
+    useEffect(() => { if (!initialRoom) navigate("/lobby"); }, [initialRoom, navigate]);
 
     const {
         partDepth,
         avatarsByGender,
         loadAvatars,
-        getBodyLayer,
         getExpressionLayer,
         toAvatarUrl,
     } = useAvatar();
 
-    useEffect(() => {
-        players.forEach((p) => loadAvatars(p.avatar_gender));
-    }, [players, loadAvatars]);
+    const genders = [...new Set(players.map(p=>p.avatar_gender).filter(Boolean))].sort().join(',');
+    useEffect(() => { for(const gender of genders.split(',').filter(Boolean)) loadAvatars(gender); }, [genders,loadAvatars]);
+    if(!initialRoom)return null;
 
     const half = Math.ceil(players.length / 2);
     const leftTeam = players.slice(0, half);
     const rightTeam = players.slice(half);
 
     const currentPlayer = players.find(p => p.id === currentTurnPlayerId);
-    const isMyTurn = currentPlayer?.id === user?.id;
+    const isMyTurn = Boolean(user?.id && currentPlayer && currentPlayer.id === user.id);
 
-    const GameAvatar = ({ player, reverse = false }) => {
+    const renderAvatar = (player, reverse = false) => {
         const gender = player.avatar_gender;
         const baseMeta = (avatarsByGender[gender] || []).find(a => a.code === player.avatar_code) || {};
         const equipped = player.equippedItems || [];
@@ -113,7 +92,7 @@ const GamePage = () => {
             }
         });
 
-        const expUrl = getExpressionLayer(player.avatar_code, player.expression || "default", player.exp_number || 1, gender);
+        const expUrl = player.avatar_code && gender ? getExpressionLayer(player.avatar_code, player.expression || "default", player.exp_number || 1, gender) : null;
         if (expUrl) {
             layers.push({
                 part_code: "EXP",
@@ -123,7 +102,7 @@ const GamePage = () => {
         }
 
         return (
-            <div className="flex flex-col items-center">
+            <div key={player.id} className={`flex flex-col items-center ${player.disconnected?"opacity-40":""}`}>
                 <div className="relative w-20 h-28">
                     {layers.map(layer => (
                         <img
@@ -149,7 +128,7 @@ const GamePage = () => {
                 <div className="w-[15%] border-r border-blue-600 bg-[rgba(10,10,40,0.6)] p-2 overflow-auto">
                     <h4 className="font-bold text-center text-yellow-300 mb-2">👥 좌파</h4>
                     {leftTeam.map((p) => (
-                        <GameAvatar key={p.id} player={p} reverse />
+                        renderAvatar(p, true)
                     ))}
                 </div>
                 <div className="w-[70%] flex flex-col border-x border-blue-600 bg-[rgba(10,10,40,0.6)]">
@@ -158,20 +137,20 @@ const GamePage = () => {
                             🗺️ {map?.name || "로딩 중..."}
                         </div>
                         <div className="text-yellow-300 text-md font-bold">
-                            🎯 현재 턴: {players.find(p => p.id === currentTurnPlayerId)?.nickname || "대기 중"}
+                            🎯 현재 턴: {currentPlayer?.nickname || "대기 중"}
                         </div>
                         <div className="text-green-300 text-md font-bold">
                             🧩 현재 속성: {mapAttribute || "NONE"}
                         </div>
                         <div className="flex space-x-3">
                             <button
-                                onClick={() => navigate("/lobby")}
+                                onClick={async () => { if (await leaveGame() || !ready) navigate("/lobby"); }}
                                 className="px-4 py-1 bg-gradient-to-b from-blue-500 to-blue-700 text-white rounded shadow hover:scale-105 transition"
                             >
                                 나가기
                             </button>
                             <button
-                                onClick={() => toast("⚙️ 설정 기능은 준비 중입니다!")}
+                                disabled
                                 className="px-4 py-1 bg-gradient-to-b from-gray-300 to-gray-400 text-black rounded shadow hover:scale-105 transition"
                             >
                                 설정
@@ -186,6 +165,10 @@ const GamePage = () => {
                         cameraPos={cameraPos}
                         currentPlayer={currentPlayer}
                         isMyTurn={isMyTurn}
+                        currentUserId={user?.id}
+                        battle={battle} onBattleAction={handleBattleAction}
+                        effect={effect} pending={pending} result={result}
+                        error={error} ready={ready} busy={busy}
                         dice={dice}
                         isMoving={isMoving}
                         isWaitingDirection={isWaitingDirection}
@@ -209,7 +192,7 @@ const GamePage = () => {
                 <div className="w-[15%] border-l border-blue-600 bg-[rgba(10,10,40,0.6)] p-2 overflow-auto">
                     <h4 className="font-bold text-center text-yellow-300 mb-2">👥 우파</h4>
                     {rightTeam.map((p) => (
-                        <GameAvatar key={p.id} player={p} />
+                        renderAvatar(p)
                     ))}
                 </div>
             </div>

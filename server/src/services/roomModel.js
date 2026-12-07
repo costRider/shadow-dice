@@ -255,6 +255,7 @@ SELECT
   rp.isReady AS isReady,
   rp.selectedCharacters AS selectedCharacters,
   rp.team AS team,
+  rp.turn_order AS turnOrder,
   u.avatar_code AS avatar_code,
   u.avatar_gender AS avatar_gender,
   u.expression AS expression,
@@ -333,29 +334,49 @@ export function setPlayerTeam(roomId, userId, team) {
 
 // 특정 방의 플레이어들에게 turn_order를 무작위로 부여
 export function assignTurnOrder(roomId) {
-  const players = getRoomUserInfo(roomId); // 이건 기존 함수라고 가정
-
-  const shuffled = [...players].sort(() => Math.random() - 0.5);
-
-  const updateStmt = db.prepare(`UPDATE room_players SET turn_order = ? WHERE roomId = ? AND userId = ?`);
-  shuffled.forEach((player, index) => {
-    updateStmt.run(index, roomId, player.id);
-  });
-
-  return shuffled.map((p, i) => ({ ...p, turnOrder: i }));
+  return db.transaction(() => {
+    const players = getRoomUserInfo(roomId);
+    for (let i = players.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [players[i], players[j]] = [players[j], players[i]];
+    }
+    const stmt = db.prepare(`UPDATE room_players SET turn_order = ? WHERE roomId = ? AND userId = ?`);
+    players.forEach((p, i) => {
+      if (stmt.run(i, roomId, p.id).changes !== 1) throw Error('턴 순서 저장 실패');
+    });
+    return players.map((p, i) => ({...p, turnOrder:i}));
+  })();
 }
 
-// roomModel.js 예시
 export function getRoomUserInfoWithTurnOrder(roomId) {
-  const stmt = db.prepare(`
-        SELECT u.id, u.nickname, u.avatar_gender, u.avatar_code, 
-        rp.turn_order, rp.isReady, rp.selectedCharacters, rp.team
-        FROM room_players rp
-        JOIN users u ON u.id = rp.userId
-        WHERE rp.roomId = ?
-        ORDER BY rp.turn_order ASC
-    `);
-  return stmt.all(roomId);
+  return getRoomUserInfo(roomId).sort((a,b) => a.turnOrder-b.turnOrder);
+}
+
+// initialize() validates the map and builds the engine BEFORE committing IN_PROGRESS.
+export function beginGameRoom(roomId, expectedIds, initialize) {
+  return db.transaction(() => {
+    const room = getRoomById(roomId);
+    if (!room || room.status !== 'WAITING') throw Error('이미 시작되었거나 없는 방');
+    const players = getRoomUserInfo(roomId);
+    if (players.length < 2 || !players.every(p=>p.isReady) ||
+        JSON.stringify(players.map(p=>p.id).sort()) !== JSON.stringify([...expectedIds].sort())) throw Error('준비 상태/참가자 변경');
+    if (room.teamMode && (players.some(p=>!['red','blue'].includes(p.team)) || players.filter(p=>p.team==='red').length !== players.filter(p=>p.team==='blue').length)) throw Error('팀 인원 불일치');
+    const selected = new Map();
+    for (const p of players) {
+      const ids = typeof p.selectedCharacters==='string' ? JSON.parse(p.selectedCharacters) : p.selectedCharacters;
+      if (!Array.isArray(ids) || !ids.length || new Set(ids).size!==ids.length) throw Error('캐릭터 선택 오류');
+      const owned = getUserCharacterList(p.id);
+      const chars = ids.map(id=>owned.find(c=>c.id===id));
+      if (chars.some(c=>!c)) throw Error('미보유 캐릭터');
+      if (room.costLimit != null && Number.isFinite(Number(room.costLimit)) && chars.reduce((sum,c)=>sum+Number(c.cost||0),0)>Number(room.costLimit)) throw Error('캐릭터 비용 초과');
+      selected.set(p.id,chars[0]);
+    }
+    const ordered = assignTurnOrder(roomId).map(p=>({...p,chessmanType:String(selected.get(p.id)?.type||"NONE").toUpperCase()}));
+    initialize(ordered);
+    const result = db.prepare(`UPDATE rooms SET status='IN_PROGRESS' WHERE id=? AND status='WAITING'`).run(roomId);
+    if(result.changes!==1)throw Error('게임 상태 변경 실패');
+    return ordered;
+  })();
 }
 
 //사용자 ID로 룸 정보 get

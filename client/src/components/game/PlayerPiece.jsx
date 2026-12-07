@@ -7,7 +7,7 @@ export default function PlayerPiece({ tile, nickname }) {
 
     return (
         <div
-            className="absolute transition-transform duration-800 ease-linear z-50"
+            className="absolute transition-transform duration-[400ms] ease-linear z-50"
             style={{
                 transform: `translate(${tile.x}px, ${tile.y}px)`,
                 width: size,

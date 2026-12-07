@@ -27,12 +27,13 @@ const __dirname = path.dirname(__filename);
 // 1. 공통 미들웨어
 app.use(cors({ origin: "http://localhost:5173", credentials: true }));
 app.use(express.json());
-app.use(session({
+const sessionMiddleware = session({
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
     cookie: { secure: false },
-}));
+});
+app.use(sessionMiddleware);
 
 // 2. REST API 라우트
 app.use(characterResourcesRouter);
@@ -61,4 +62,4 @@ const server = app.listen(PORT, () => {
 });
 
 // 5. Socket.IO 초기화 (가장 마지막에)
-setupSocket(server);
+setupSocket(server, sessionMiddleware);

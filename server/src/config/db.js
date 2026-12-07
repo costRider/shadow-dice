@@ -52,4 +52,7 @@ db.prepare(
 `,
 ).run();
 
+if (!db.prepare('PRAGMA table_info(room_players)').all().some(c=>c.name==='turn_order')) {
+    db.exec('ALTER TABLE room_players ADD COLUMN turn_order INTEGER');
+}
 export default db;

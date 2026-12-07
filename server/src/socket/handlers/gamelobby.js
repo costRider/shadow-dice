@@ -1,18 +1,20 @@
 import { getRoomUserInfo, getRoomById, getAllRooms, leaveRoom, getUserCharacterList, setPlayerTeam } from '../../services/roomModel.js';
 import { updateUserStatusWithSocket } from '../../services/userModel.js';
-import { updateRoomStatus, assignTurnOrder } from '../../services/roomModel.js';
 import { roomEvents } from "../../events.js";
 
+import { startGame, getGame } from '../../services/gameSessions.js';
+import { socketToUserMap } from '../socket.js';
+const startCountdownMap = new Map();
+const startPlayersMap = new Map();
 function handleGameLobby(io, socket) {
-
-    const startCountdownMap = new Map(); // roomId => timeoutId
-    const startPlayersMap = new Map();
 
     socket.on("join-room", async (roomId) => {
         try {
+            const userId = socket.request.session?.user?.id;
+            const room = getRoomById(roomId);
+            if (!userId || !room || room.status !== 'WAITING' || !room.players.some(p=>p.userId===userId)) throw Error('방 참여 권한 없음');
             socket.join(roomId);
             socket.data.roomId = roomId;
-            const userId = socket.data.userId;
 
             const charList = await getUserCharacterList(userId);
             socket.emit('char-list', charList);
@@ -51,6 +53,7 @@ function handleGameLobby(io, socket) {
 
     socket.on("disconnect", async () => {
         try {
+            if(socket.data.gameDisconnectHandled || getGame(socket.data.roomId)) return;
             const user = socket.data.user;
             if (user?.status === 'IN_ROOM') {
                 const userId = socket.data.userId;
@@ -88,7 +91,7 @@ function handleGameLobby(io, socket) {
             }
 
             // 본인 확인
-            if (userId !== socket.data.userId) {
+            if (userId !== socket.request.session?.user?.id || getRoomById(roomId)?.status !== 'WAITING' || !getRoomUserInfo(roomId).some(p=>p.id===userId)) {
                 socket.emit("error", { message: "다른 사용자의 팀을 변경할 수 없습니다." });
                 return;
             }
@@ -127,6 +130,8 @@ function handleGameLobby(io, socket) {
         const players = await getRoomUserInfo(roomId);
         const room = await getRoomById(roomId);
 
+        const authenticatedId = socket.request.session?.user?.id;
+        if (!room || room.status !== 'WAITING' || !players.some(p=>p.id===authenticatedId) || !socket.rooms.has(roomId)) return;
         const allReady = players.every(p => p.isReady);
         console.log(`[READY] ${roomId} ▶ 모든 준비 상태: ${allReady}`);
         console.log(`[READY] 플레이어 상태:`, players.map(p => ({ id: p.id, isReady: p.isReady })));
@@ -221,12 +226,14 @@ function handleGameLobby(io, socket) {
                     clearInterval(intervalId);
                     startCountdownMap.delete(roomId);
                     startPlayersMap.delete(roomId);
-                    // turnOrder 지정
-                    const orderedPlayers = await assignTurnOrder(roomId);
-                    await updateRoomStatus(roomId, "IN_PROGRESS");
-                    io.to(roomId).emit("game-start");
-                    console.log(`[READY] ${roomId} ▶ 게임 시작`);
-                    console.log("[READY] 턴 순서:", orderedPlayers.map(p => ({ id: p.id, turnOrder: p.turnOrder })));
+                    try {
+                        const state = startGame(io, roomId, userIds);
+                        io.to(roomId).emit('game-start');
+                        console.log('[READY] 턴 순서:', state.players.map(p=>({id:p.id,turnOrder:p.turnOrder})));
+                    } catch (err) {
+                        console.error('[READY] 게임 시작 실패:', err);
+                        io.to(roomId).emit('chat:room:message',{roomId,user:{id:'system',nickname:'시스템'},message:err.message,type:'system',timestamp:Date.now()});
+                    }
 
                     return;
                 }

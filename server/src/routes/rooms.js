@@ -1,4 +1,5 @@
 import express from "express";
+import { getGameData, getGame, departGame } from "../services/gameSessions.js";
 import {
   createRoom,
   getAllRooms,
@@ -65,6 +66,7 @@ router.post(
       if (!roomCheck) {
         return res.status(404).json({ error: "방이 존재하지 않습니다." });
       } else {
+        if (roomCheck.status !== "WAITING") return res.status(403).json({error:"이미 시작된 게임"});
         if (roomCheck.players.length >= roomCheck.maxPlayers) return res.status(400).json({ message: "방 정원이 가득 찼습니다." });
         await addPlayerToRoom(roomId, userId);
         const room = getRoomById(roomId);
@@ -84,6 +86,7 @@ router.post("/:roomId/leave", authenticate, async (req, res, next) => {
     const userId = req.user.id;
     const { roomId } = req.params;
     console.log('방 나가기 유저: ', userId, '방 나가기 룸: ', roomId)
+    if(getGame(roomId)){departGame(roomId,userId,"LOBBY",null);return res.json({ok:true});}
     const newHostId = await leaveRoom(roomId, userId);
     roomEvents.emit("list-changed");
     if (newHostId != null) { roomEvents.emit("room-info-updated", roomId); };
@@ -121,6 +124,7 @@ router.put("/:id/ready", authenticate, async (req, res) => {
   const { characterIds, isReady } = req.body;
 
   try {
+    if(getRoomById(roomId)?.status!=="WAITING" || !getRoomUserInfo(roomId).some(p=>p.id===userId)) return res.status(403).json({error:"준비 상태 변경 불가"});
     await setPlayerReady(roomId, userId, characterIds, isReady);
     roomEvents.emit("room-users-updated", roomId);
     res.json({ success: true });
@@ -133,9 +137,11 @@ router.put("/:id/ready", authenticate, async (req, res) => {
 
 //방 정보 업데이트(옵션 변경)
 
-router.put("/:roomId/update", async (req, res) => {
+router.put("/:roomId/update", authenticate, async (req, res) => {
   try {
     const { roomId } = req.params;
+    const room=getRoomById(roomId);
+    if(!room || room.status!=="WAITING" || room.hostId!==req.user.id) return res.status(403).json({error:"방 설정 변경 불가"});
     const updatedFields = req.body.updatedFields;
     // 예: { mode: true, costLimit: 120 }
 
@@ -151,38 +157,14 @@ router.put("/:roomId/update", async (req, res) => {
 });
 
 // GET /rooms/:roomId/game
-router.get("/:roomId/game", authenticate, async (req, res) => {
+router.get("/:roomId/game", authenticate, (req, res) => {
   try {
-    console.log("게임 시작 Call");
-    const { roomId } = req.params;
-    const userId = req.user.id;
-
-    // ✅ map + tiles 포함된 room 정보로 대체
-    const room = getRoomWithMapInfo(roomId);
-    if (!room) return res.status(404).json({ error: "방을 찾을 수 없습니다." });
-
-    // 게임이 시작되지 않았다면 거부
-    if (room.status !== "IN_PROGRESS") {
-      return res.status(403).json({ error: "게임이 아직 시작되지 않았습니다." });
-    }
-
-    const orderedPlayers = getRoomUserInfoWithTurnOrder(roomId);
-
-    console.log("현재 players 목록:", orderedPlayers);
-
-    const currentTurnPlayerId = orderedPlayers[0]?.id;
-
-    return res.json({
-      room: {
-        ...room,
-        currentTurnPlayerId, // ✅ 클라이언트는 이 값을 기준으로 턴 판단
-      },
-      players: orderedPlayers,
-    });
-  } catch (err) {
-    console.error("게임 정보 요청 실패:", err);
-    res.status(500).json({ error: "서버 오류" });
-  }
+    const {roomId}=req.params;
+    if(!getRoomById(roomId))return res.status(404).json({error:"방을 찾을 수 없습니다."});
+    const data=getGameData(roomId,req.user.id);
+    if(!data)return res.status(403).json({error:"참여 가능한 게임 세션이 없습니다."});
+    return res.json(data);
+  } catch(err){console.error("게임 정보 요청 실패:",err);return res.status(500).json({error:"서버 오류"});}
 });
 
 export default router;
